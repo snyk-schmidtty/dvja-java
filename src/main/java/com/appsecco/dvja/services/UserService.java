@@ -3,8 +3,15 @@ package com.appsecco.dvja.services;
 import com.appsecco.dvja.models.User;
 import org.apache.commons.lang.StringUtils;
 import org.apache.log4j.Logger;
-import org.springframework.util.DigestUtils;
+import org.apache.commons.codec.DecoderException;
+import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.codec.digest.DigestUtils;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import javax.persistence.EntityManager;
 import javax.persistence.PersistenceContext;
 import javax.persistence.Query;
@@ -49,7 +56,7 @@ public class UserService {
         if(StringUtils.isEmpty(password))
             return false;
 
-        return user.getPassword().equals(hashEncodePassword(password));
+        return verifyPassword(password, user.getPassword());
     }
 
     public List<User> findAllUsers() {
@@ -87,7 +94,7 @@ public class UserService {
         if(!StringUtils.equals(password, passwordConfirmation))
             return false;
 
-        if(!StringUtils.equalsIgnoreCase(DigestUtils.md5DigestAsHex(login.getBytes()), key))
+        if(!StringUtils.equalsIgnoreCase(DigestUtils.sha256Hex(login.getBytes()), key))
             return false;
 
         logger.info("Changing password for login: " + login +
@@ -106,6 +113,32 @@ public class UserService {
     }
 
     private String hashEncodePassword(String password) {
-        return DigestUtils.md5DigestAsHex(password.getBytes());
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        return Hex.encodeHexString(salt) + ":" + Hex.encodeHexString(pbkdf2(password, salt));
+    }
+
+    private boolean verifyPassword(String password, String stored) {
+        if(stored == null)
+            return false;
+        String[] parts = stored.split(":");
+        if(parts.length != 2)
+            return false;
+        try {
+            byte[] salt = Hex.decodeHex(parts[0].toCharArray());
+            byte[] expected = Hex.decodeHex(parts[1].toCharArray());
+            return MessageDigest.isEqual(expected, pbkdf2(password, salt));
+        } catch(DecoderException e) {
+            return false;
+        }
+    }
+
+    private byte[] pbkdf2(String password, byte[] salt) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 65536, 256);
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
+        } catch(GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
